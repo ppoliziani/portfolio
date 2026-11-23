@@ -88,6 +88,26 @@
   .sheet .act{display:flex;justify-content:flex-end;margin-top:16px}
   #loading{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;align-items:center;justify-content:center;font-family:'Pixelify Sans';font-size:18px;color:var(--soft);transition:opacity .5s}
 </style>
+<style>
+  .menu{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+  .inp{font-family:'DM Sans',system-ui,sans-serif;font-size:16px;padding:11px 14px;border-radius:14px;border:1px solid #3b3a4a22;background:#fff;color:var(--ink);outline:none;width:100%;min-width:0}
+  .inp:focus{border-color:#9b8cff;box-shadow:0 0 0 3px #9b8cff33}
+  .joinrow{display:flex;gap:8px}
+  .joinrow .inp{text-transform:uppercase;letter-spacing:6px;font-family:'Pixelify Sans',monospace;text-align:center;font-size:18px}
+  .sheet p.err{color:var(--m)}
+  .code{font-family:'Pixelify Sans',monospace;font-size:46px;letter-spacing:10px;line-height:1.1;background:var(--spec);-webkit-background-clip:text;background-clip:text;color:transparent;filter:saturate(1.5) brightness(.75)}
+  .plist{list-style:none;padding:0;margin:12px 0}
+  .plist li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;background:#3b3a4a08;margin-bottom:6px;font-size:15px}
+  .plist .k{font-size:11px;color:var(--soft)}
+  .plist .x{border:0;background:none;color:var(--soft);font-size:18px;cursor:pointer;padding:0 4px}
+  .btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .btnrow .neo{flex:1}
+  .divider{display:flex;align-items:center;gap:10px;color:var(--soft);font-size:12px;margin:6px 0}
+  .divider::before,.divider::after{content:'';flex:1;height:1px;background:#3b3a4a1a}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#59c98a;margin-right:4px;vertical-align:middle}
+  #rulesModal{position:fixed;inset:0;z-index:48;background:#f4f1ecb3;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;padding:16px}
+  .seat .who{font-size:10px;color:var(--soft);margin-left:4px}
+</style>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
 </script>
@@ -99,18 +119,21 @@
   <div class="title">yaniv <span>· 100</span></div>
   <div class="sp"></div>
   <button class="hb" id="btnRules">rules</button>
-  <button class="hb" id="btnNew">new</button>
+  <button class="hb" id="btnMenu">menu</button>
 </div>
 <div id="seats"></div>
 <div id="log"></div>
 <div id="controls">
-  <button class="neo ghost" id="btnSort">SORT</button>
+  <button class="neo ghost" id="btnSort">sort #</button>
   <div id="info"></div>
   <button class="neo m hidden" id="btnYaniv">yaniv!</button>
 </div>
 <div id="banner"></div>
 <div id="modal" class="hidden"><div class="sheet" id="sheet"></div></div>
+<div id="rulesModal" class="hidden"><div class="sheet" id="rulesSheet"></div></div>
 <div id="loading">dealing…</div>
+<!-- PeerJS: browser-to-browser connections for online rooms (solo play works without it) -->
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 
 <script>
 (() => {
@@ -131,7 +154,7 @@ function analyzeMeld(cards){
   const jk = cards.filter(c=>c.joker), nj = cards.filter(c=>!c.joker);
   if (!nj.length) return n === 2 ? {type:'set', ordered:[...cards]} : null;
   if (!jk.length && nj.every(c=>c.rank===nj[0].rank)) return {type:'set', ordered:[...cards]};
-  if (n >= 3 && nj.every(c=>c.suit===nj[0].suit)){
+  if (n >= 3){                                   // runs: consecutive ranks, any suits
     const sorted = [...nj].sort((a,b)=>a.rank-b.rank);
     for (let i=1;i<sorted.length;i++) if (sorted[i].rank===sorted[i-1].rank) return null;
     const gaps = (sorted[sorted.length-1].rank - sorted[0].rank + 1) - sorted.length;
@@ -199,7 +222,7 @@ function synergy(c, rem){
   if (c.joker) return 3;
   let b=0;
   if (rem.some(x=>!x.joker && x.rank===c.rank)) b += val(c)*0.6+1;
-  if (rem.some(x=>!x.joker && x.suit===c.suit && x.rank!==c.rank && Math.abs(x.rank-c.rank)<=2)) b += val(c)*0.3+0.5;
+  if (rem.some(x=>!x.joker && x.rank!==c.rank && Math.abs(x.rank-c.rank)<=2)) b += val(c)*0.3+0.5;
   return b;
 }
 function cpuDecide(g, pi){
@@ -212,231 +235,527 @@ function cpuDecide(g, pi){
     const rem=p.hand.filter(c=>!cards.includes(c)), rv=handVal(rem);
     const dv=handVal(cards);
     // taking back a card worth as much as you dumped makes no progress, so nudge towards the deck
-    const opts=[{src:'deck', v:6.3, b:0}, ...picks.map(c=>({src:c, v:val(c) + (val(c)>=dv ? 1.5 : 0), b:synergy(c,rem)}))];
+    // only take from the discard if it lowers your total or makes a pair — otherwise draw (stops pass-the-card loops)
+    const useful = picks.filter(c => val(c) < dv || rem.some(x=>!x.joker && !c.joker && x.rank===c.rank));
+    const opts=[{src:'deck', v:6.3, b:0}, ...useful.map(c=>({src:c, v:val(c), b:synergy(c,rem)}))];
     for (const o of opts){ const s = rv + o.v - o.b - cards.length*0.01; if (!best || s < best.s) best={s, cards, src:o.src}; }
   }
   return best;
 }
 // ==LOGIC END==
 
-/* ================= UI ================= */
+/* ================= SHARED HELPERS ================= */
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r=>setTimeout(r,ms));
+const esc = s => String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const table = $('table');
-const ALL = makeDeck();
-const els = new Map();
 const colCls = c => c.joker ? 'y' : (c.suit==='♥'||c.suit==='♦') ? 'm' : 'c';
 const cardTxt = c => c.joker ? 'Joker' : rl(c)+c.suit;
-for (const c of ALL){
+const CPU_NAMES = ['mika','juno','oli'];
+const PREFIX = 'yaniv100-room-';
+const MAX_SEATS = 4;
+function stats(){ try { return JSON.parse(localStorage.getItem('yaniv-stats')) || {w:0,l:0}; } catch { return {w:0,l:0}; } }
+function saveStats(s){ try { localStorage.setItem('yaniv-stats', JSON.stringify(s)); } catch {} }
+function savedName(){ try { return localStorage.getItem('yaniv-name') || ''; } catch { return ''; } }
+function cleanName(n){ n = String(n||'').replace(/\s+/g,' ').trim().slice(0,12); return n || 'player'; }
+
+/* ================= HOST: the authoritative game (also runs solo games) ================= */
+let role = 'none';          // 'none' | 'solo' | 'host' | 'client'
+let peer = null, hostConn = null, roomCode = '';
+let g = null, busy = false;
+let seats = [];             // lobby seats: {name, kind:'local'|'remote'|'cpu', conn}
+const ALL = makeDeck();
+const ui = {log:'', banner:null, bseq:0, result:null, lastTake:null};
+
+const pub = c => ({id:c.id, rank:c.rank, suit:c.suit, joker:c.joker});
+// What one seat is allowed to see. Hidden cards are never sent — not even their ids.
+function viewFor(seat){
+  const reveal = g.phase==='roundover';
+  return {
+    me:seat, phase:g.phase, turn:g.turn, round:g.round, busy,
+    deckCount:g.deck.length,
+    pile:g.pile.map(s=>({type:s.type, by:s.by, cards:s.ordered.map(pub)})),
+    players:g.players.map((p,i)=>({name:p.name, kind:p.kind, score:p.score, out:p.out, n:p.hand.length,
+      hand:(i===seat || reveal) ? p.hand.map(pub) : null})),
+    log:ui.log, banner:ui.banner, result:ui.result, lastTake:ui.lastTake,
+    host:role==='host' && g.players[seat].kind==='local', solo:role==='solo'
+  };
+}
+function sendView(i){
+  const p=g.players[i];
+  if (p.kind==='local') render(viewFor(i));
+  else if (p.kind==='remote' && p.conn && p.conn.open) { try { p.conn.send({t:'view', v:viewFor(i)}); } catch {} }
+}
+function sync(){ if (g) g.players.forEach((_,i)=>sendView(i)); }
+function banner(t){ ui.banner = {t, seq:++ui.bseq}; }
+
+function startMatch(){
+  g = newMatch(seats.map(s=>s.name));
+  g.players.forEach((p,i)=>{ p.kind=seats[i].kind; p.conn=seats[i].conn||null; p.cpu=p.kind==='cpu'; });
+  g.starter = Math.floor(Math.random()*g.players.length);
+  ui.result=null; ui.log='';
+  hideSheet();
+  toRemotes({t:'start'});
+  startRound();
+}
+async function startRound(){
+  busy=true; ui.result=null; ui.log=''; ui.lastTake=null;
+  prepareRound(g, ALL); g.phase='deal';
+  sync(); await sleep(380);
+  for (let k=0;k<5;k++) for (const p of g.players) if (!p.out){ p.hand.push(g.deck.pop()); sync(); await sleep(70); }
+  g.pile.push({type:'single', ordered:[g.deck.pop()], by:-1});
+  g.turn=g.starter; g.phase='turn';
+  ui.log=`round ${g.round} · ${g.players[g.turn].name} starts`;
+  sync(); await sleep(300);
+  busy=false; nextTurn();
+}
+function nextTurn(){
+  if (!g) return;
+  sync();
+  if (g.phase!=='turn') return;
+  if (g.players[g.turn].kind==='cpu') cpuTurn();
+}
+async function cpuTurn(){
+  busy=true; sync();
+  await sleep(800);
+  if (!g) return;
+  const pi=g.turn;
+  if (g.players[pi].kind!=='cpu'){ busy=false; return nextTurn(); }
+  const d=cpuDecide(g, pi);
+  if (d.yaniv) return yanivFlow(pi);
+  await moveFlow(pi, d.cards, d.src);
+}
+async function moveFlow(pi, cards, src){
+  busy=true;
+  const prev=discardStep(g, pi, cards); sync(); await sleep(450);
+  if (!g) return;
+  drawStep(g, pi, src, prev);
+  ui.log = `${g.players[pi].name} ▸ dumps ${cards.map(cardTxt).join(' ')} ▸ ${src==='deck' ? 'draws' : 'takes '+cardTxt(src)}`;
+  ui.lastTake = src==='deck' ? null : pi;
+  sync(); ui.lastTake=null;
+  await sleep(400);
+  busy=false; nextTurn();
+}
+async function yanivFlow(pi){
+  busy=true;
+  const r=callYaniv(g, pi);
+  const alive=g.players.map((p,i)=>i).filter(i=>!g.players[i].out);
+  const humansIn=alive.filter(i=>g.players[i].kind!=='cpu');
+  const over = alive.length<=1 || humansIn.length===0;
+  const winner = over ? ([...alive].sort((a,b)=>g.players[a].score-g.players[b].score)[0] ?? -1) : -1;
+  banner(`${g.players[pi].name}: yaniv!`); sync(); await sleep(1500);
+  if (r.assafers.length){ banner('assaf!'); sync(); await sleep(1500); }
+  if (!g) return;
+  ui.result = {round:g.round, caller:pi, ct:r.ct, assafers:r.assafers, tied:r.tied, over, winner,
+    rows:r.res.map(x=>({i:x.i, total:x.total, add:x.add, score:x.score, note:x.note, cards:g.players[x.i].hand.map(cardTxt)}))};
+  busy=false; sync();
+}
+// Every move, local or remote, comes through here and is checked against the rules.
+async function hostAction(seat, a){
+  if (!g || !a || busy || g.phase!=='turn' || g.turn!==seat) return sendView(seat);
+  const p=g.players[seat];
+  if (a.a==='yaniv'){ if (handVal(p.hand)<=YANIV_MAX) return yanivFlow(seat); return sendView(seat); }
+  if (a.a==='move' && Array.isArray(a.cards)){
+    const ids=a.cards.map(Number);
+    if (new Set(ids).size!==ids.length) return sendView(seat);
+    const cards=ids.map(id=>p.hand.find(c=>c.id===id));
+    if (!cards.length || cards.some(c=>!c) || !analyzeMeld(cards)) return sendView(seat);
+    let src='deck';
+    if (a.src!=='deck'){ src=pickOptions(g.pile[g.pile.length-1]).find(c=>c.id===Number(a.src)); if (!src) return sendView(seat); }
+    return moveFlow(seat, cards, src);
+  }
+  sendView(seat);
+}
+function hostNext(){
+  if (!g || !ui.result) return;
+  if (!ui.result.over) return startRound();
+  g=null; ui.result=null; busy=false;
+  clearTable();
+  if (role==='host'){ seats=seats.filter(s=>s.kind!=='remote' || (s.conn && s.conn.open)); updateLobby(); }
+  else showSoloSetup();
+}
+function act(a){
+  if (role==='client'){ if (hostConn && hostConn.open) hostConn.send({t:'act', ...a}); }
+  else hostAction(0, a);
+}
+
+/* ---------- networking: host ---------- */
+function genCode(){ const L='ABCDEFGHJKLMNPQRSTUVWXYZ'; let c=''; for (let i=0;i<4;i++) c+=L[Math.floor(Math.random()*L.length)]; return c; }
+function toRemotes(m){ seats.forEach(s=>{ if (s.kind==='remote' && s.conn && s.conn.open) try { s.conn.send(m); } catch {} }); }
+function lobbyInfo(){ return {t:'lobby', code:roomCode, seats:seats.map(s=>({name:s.name, kind:s.kind}))}; }
+function createRoom(name){
+  if (typeof Peer==='undefined') return showMenu('Online play needs an internet connection (PeerJS didn’t load).');
+  leave(true);
+  role='host'; roomCode=genCode();
+  showSheet(`<h2>creating room…</h2><p>Connecting.</p>`);
+  peer = new Peer(PREFIX+roomCode);
+  peer.on('open', ()=>{ seats=[{name, kind:'local'}]; updateLobby(); });
+  peer.on('error', e=>{
+    if (e.type==='unavailable-id'){ peer.destroy(); createRoom(name); }
+    else if (role==='host' && !g) showMenu('Could not create a room: '+(e.type||'network error')+'.');
+  });
+  peer.on('connection', conn=>{
+    conn.on('data', m=>onHostData(conn, m));
+    conn.on('close', ()=>onHostClose(conn));
+    conn.on('error', ()=>onHostClose(conn));
+  });
+}
+function uniqueName(n){ let base=n, k=2; while (seats.some(s=>s.name===n)) n=`${base}${k++}`; return n; }
+function onHostData(conn, m){
+  if (!m || typeof m!=='object') return;
+  if (m.t==='hello'){
+    if (seats.some(s=>s.conn===conn)) return;
+    if (g){ conn.send({t:'deny', why:'That game has already started.'}); return setTimeout(()=>conn.close(), 400); }
+    if (seats.length>=MAX_SEATS){ conn.send({t:'deny', why:'That room is full.'}); return setTimeout(()=>conn.close(), 400); }
+    seats.push({name:uniqueName(cleanName(m.name)), kind:'remote', conn});
+    updateLobby();
+  } else if (m.t==='act' && g){
+    const seat=g.players.findIndex(p=>p.conn===conn);
+    if (seat>=0) hostAction(seat, m);
+  }
+}
+function onHostClose(conn){
+  if (role!=='host') return;
+  if (!g){ const before=seats.length; seats=seats.filter(s=>s.conn!==conn); if (seats.length!==before) updateLobby(); return; }
+  const i=g.players.findIndex(p=>p.conn===conn);
+  if (i<0 || g.players[i].kind!=='remote') return;
+  const p=g.players[i]; const old=p.name;
+  p.kind='cpu'; p.cpu=true; p.conn=null;
+  const s=seats.find(s=>s.conn===conn); if (s){ s.kind='cpu'; s.conn=null; }
+  ui.log=`${old} disconnected — a CPU takes over their seat`;
+  sync();
+  if (!busy && g.phase==='turn' && g.turn===i) nextTurn();
+}
+function updateLobby(){ toRemotes(lobbyInfo()); if (role==='host' && !g) showHostLobby(); }
+function addCpu(){ if (seats.length>=MAX_SEATS) return; const used=new Set(seats.map(s=>s.name)); seats.push({name:CPU_NAMES.find(n=>!used.has(n))||'cpu', kind:'cpu'}); updateLobby(); }
+function removeSeat(i){ const s=seats[i]; if (!s || s.kind==='local') return; if (s.conn){ try { s.conn.send({t:'deny', why:'The host removed you from the room.'}); } catch {} setTimeout(()=>s.conn.close(), 300); } seats.splice(i,1); updateLobby(); }
+
+/* ---------- networking: client ---------- */
+function joinRoom(name, code){
+  if (typeof Peer==='undefined') return showMenu('Online play needs an internet connection (PeerJS didn’t load).');
+  code=String(code||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4);
+  if (code.length!==4) return showMenu('Room codes are 4 letters.');
+  leave(true);
+  role='client'; roomCode=code;
+  showSheet(`<h2>joining ${esc(code)}…</h2><p>Connecting to the host.</p><div class="btnrow"><button class="neo ghost" data-act="leave">cancel</button></div>`);
+  peer = new Peer();
+  const timer=setTimeout(()=>{ if (role==='client' && !(hostConn && hostConn.open)) { leave(true); showMenu(`Couldn’t reach room ${code}. Check the code and that the host still has the page open.`); } }, 15000);
+  peer.on('open', ()=>{
+    hostConn = peer.connect(PREFIX+code, {reliable:true});
+    hostConn.on('open', ()=>{ clearTimeout(timer); hostConn.send({t:'hello', name}); });
+    hostConn.on('data', onClientData);
+    hostConn.on('close', ()=>{ if (role==='client'){ leave(true); showMenu('The host left or the connection dropped.'); } });
+  });
+  peer.on('error', e=>{
+    if (role!=='client') return;
+    clearTimeout(timer); leave(true);
+    showMenu(e.type==='peer-unavailable' ? `Room ${code} wasn’t found.` : 'Connection problem: '+(e.type||'network error')+'.');
+  });
+}
+function onClientData(m){
+  if (!m || typeof m!=='object') return;
+  if (m.t==='lobby') showClientLobby(m);
+  else if (m.t==='deny'){ const why=m.why; leave(true); showMenu(why); }
+  else if (m.t==='start') hideSheet();
+  else if (m.t==='view') render(m.v);
+}
+function leave(silent){
+  const wasRole=role; role='none';
+  try { if (peer) peer.destroy(); } catch {}
+  peer=null; hostConn=null; g=null; busy=false; seats=[]; ui.result=null;
+  clearTable();
+  if (!silent && wasRole!=='none') showMenu();
+}
+
+/* ================= CLIENT RENDERER (every player, including the host, draws from a view) ================= */
+const faceEls=new Map(), backEls=new Map();
+let lastV=null, selected=new Set(), sortMode='rank', pending=false, lastBannerSeq=0, shownResult=null, CWp=80, CHp=112;
+const jit=new Map();
+const J = id => { if (!jit.has(id)) jit.set(id,{x:(Math.random()-.5)*14, y:(Math.random()-.5)*10, r:(Math.random()-.5)*24}); return jit.get(id); };
+
+function makeFace(c){
   const el=document.createElement('div');
-  el.className='card down notrans '+colCls(c);
+  el.className='card '+colCls(c);
   const two = rl(c).length>1 ? ' two' : '';
   const badge = c.joker || c.rank===1 ? `<div class="v">=${val(c)}</div>` : '';
   el.innerHTML=`<div class="flip"><div class="face front"><div class="cr${two}">${c.joker?'★':rl(c)}<i>${c.joker?'':c.suit}</i></div><div class="big${two}">${c.joker?'★':rl(c)}<i>${c.joker?'joker':c.suit}</i></div>${badge}</div><div class="face back"><b>y</b></div></div>`;
-  el.addEventListener('click', ()=>onCardClick(c));
-  table.appendChild(el); els.set(c.id, el);
+  el.addEventListener('click', ()=>onFaceClick(c.id));
+  return el;
 }
-
-let g=null, selected=new Set(), busy=false, sortMode='suit', CWp=80, CHp=112;
-const jit=new Map();
-const J = c => { if(!jit.has(c.id)) jit.set(c.id,{x:(Math.random()-.5)*14, y:(Math.random()-.5)*10, r:(Math.random()-.5)*24}); return jit.get(c.id); };
-function stats(){ try { return JSON.parse(localStorage.getItem('yaniv-stats')) || {w:0,l:0}; } catch { return {w:0,l:0}; } }
-function saveStats(s){ try { localStorage.setItem('yaniv-stats', JSON.stringify(s)); } catch {} }
-
+function makeBack(key){
+  const el=document.createElement('div');
+  el.className='card down';
+  el.innerHTML=`<div class="flip"><div class="face front"></div><div class="face back"><b>y</b></div></div>`;
+  el.addEventListener('click', ()=>onBackClick(key));
+  return el;
+}
+function place(el, p){
+  el.style.transform=`translate(${p.x}px,${p.y}px) rotate(${p.r||0}deg) scale(${p.s||1})`;
+  el.style.zIndex=p.z;
+  el.classList.toggle('down', !!p.down);
+  el.classList.toggle('old', !!p.old);
+  el.classList.toggle('flat', !!p.flat);
+}
+function spawn(el, from){
+  el.classList.add('notrans'); place(el, from); table.appendChild(el);
+  el.getBoundingClientRect(); el.classList.remove('notrans');
+}
+function clearTable(){
+  faceEls.forEach(el=>el.remove()); backEls.forEach(el=>el.remove()); faceEls.clear(); backEls.clear(); jit.clear();
+  lastV=null; selected.clear(); pending=false; shownResult=null;
+  $('seats').innerHTML=''; $('log').textContent=''; $('info').innerHTML=''; $('btnYaniv').classList.add('hidden');
+  $('controls').style.visibility='hidden';
+}
 function sortedHand(h){
   const so={'♠':0,'♥':1,'♣':2,'♦':3,'★':4};
   return [...h].sort(sortMode==='suit' ? (a,b)=>so[a.suit]-so[b.suit] || a.rank-b.rank : (a,b)=>(a.joker?99:a.rank)-(b.joker?99:b.rank) || so[a.suit]-so[b.suit]);
 }
-function layout(){
-  if (!g) return;
-  table.style.visibility='visible';
-  const W=innerWidth, H=innerHeight;
-  CWp = Math.round(Math.max(54, Math.min(96, W/5.4, H/7.4))); CHp = Math.round(CWp*1.4);
-  document.documentElement.style.setProperty('--cw', CWp+'px'); document.documentElement.style.setProperty('--ch', CHp+'px');
-  const pos = new Map();
-  const midY = Math.round(H*0.42 - CHp/2);
-  const deckX = W/2 - CWp*1.95;
-  g.deck.forEach((c,i)=>pos.set(c.id,{x:deckX - i*0.3, y:midY - i*0.3, r:0, s:1, z:10+i, down:true, flat:i>0 && i<g.deck.length-1}));
-  const dcx = W/2 + CWp*0.55;
-  const top = g.pile[g.pile.length-1];
-  let oz=0;  // older discards: always below the live set (max 54 cards → z 100..154)
-  g.pile.slice(0,-1).forEach(set=>set.ordered.forEach(c=>{ const j=J(c); pos.set(c.id,{x:dcx-CWp*0.62+j.x*0.6, y:midY-CHp*0.1+j.y*0.6, r:j.r*0.6, s:1, z:100+(oz++), down:false, old:true}); }));
-  if (top){ const n=top.ordered.length, step=CWp*0.52; top.ordered.forEach((c,k)=>pos.set(c.id,{x:dcx-CWp/2+(k-(n-1)/2)*step, y:midY, r:0, s:1, z:400+k, down:false})); }
-  // human
-  const me=g.players[0], hand=sortedHand(me.hand), n=hand.length;
-  const handY = H - CHp - 16;
-  const sp = n>1 ? Math.min(CWp*1.06, (W-20-CWp)/(n-1)) : 0;
-  const x0 = (W - (CWp + (n-1)*sp))/2;
-  hand.forEach((c,i)=>pos.set(c.id,{x:x0+i*sp, y:handY - (selected.has(c.id)?CHp*0.24:0), r:0, s:1, z:600+i, down:false}));
-  // cpus
-  const reveal = g.phase==='roundover';
-  const seatY = 58, sc = innerWidth<520 && g.players.length===4 ? 0.48 : 0.56;
-  const nc = g.players.length-1;
-  g.players.forEach((p,pi)=>{ if (!pi) return;
-    const cx = W*(pi-0.5)/nc, m=p.hand.length, step=CWp*sc*(reveal?(nc===3?0.42:0.62):0.32);
-    const wTot = CWp*sc + (m-1)*step;
-    p.hand.forEach((c,i)=>pos.set(c.id,{x:cx - wTot/2 + i*step, y:seatY, r:0, s:sc, z:500+i, down:!reveal}));
-    const seat=$('seat'+pi); seat.style.left = Math.max(6, Math.min(W-seat.offsetWidth-6, cx - seat.offsetWidth/2))+'px'; seat.style.top = (seatY + CHp*sc + 8)+'px';
-  });
-  const s0=$('seat0'); s0.style.left='10px';
-  s0.style.top = (handY - CHp*0.24 - 46 - s0.offsetHeight - 6)+'px';
-  $('controls').style.top = (handY - CHp*0.24 - 44)+'px';
-  $('log').style.top = (midY + CHp + 12)+'px';
-  // apply
-  const myTurn = g.phase==='turn' && g.turn===0 && !busy;
-  const picks = myTurn ? pickOptions(top) : [];
-  const deckTop = g.deck[g.deck.length-1];
-  for (const c of ALL){
-    const p=pos.get(c.id), el=els.get(c.id); if (!p) continue;
-    el.style.transform=`translate(${p.x}px,${p.y}px) rotate(${p.r}deg) scale(${p.s})`;
-    el.style.zIndex=p.z;
-    el.classList.toggle('down', p.down);
-    el.classList.toggle('old', !!p.old);
-    el.classList.toggle('flat', !!p.flat);
-    el.classList.toggle('sel', selected.has(c.id));
-    el.classList.toggle('pick', myTurn && (picks.includes(c) || c===deckTop));
-  }
-  updateHud();
-}
-function updateHud(){
-  g.players.forEach((p,i)=>{
-    const seat=$('seat'+i);
-    seat.innerHTML=`<div class="nm"><span>${p.name}</span><span class="sc">${p.score}</span></div><div class="bar"><i style="width:${Math.min(100,p.score)}%"></i></div><div class="meta">${p.out?'out':`${p.hand.length} card${p.hand.length===1?'':'s'}`}${i===0&&!p.out?` · Σ ${handVal(p.hand)}`:''}</div>`;
-    seat.classList.toggle('turn', g.phase==='turn' && g.turn===i);
-    seat.classList.toggle('out', p.out);
-  });
-  const me=g.players[0], myTurn = g.phase==='turn' && g.turn===0 && !busy;
-  $('btnYaniv').classList.toggle('hidden', !(myTurn && handVal(me.hand)<=YANIV_MAX));
-  const info=$('info');
-  if (!myTurn){ info.innerHTML = g.phase==='turn' && !me.out ? `<span style="opacity:.6">${g.players[g.turn].name} is thinking…</span>` : ''; return; }
-  const cards=[...selected].map(id=>ALL[id]);
-  if (!cards.length) info.innerHTML = `Σ ${handVal(me.hand)} · select cards to discard`;
-  else { const m=analyzeMeld(cards);
-    info.innerHTML = m ? `<span class="ok">${m.type} ▸ −${handVal(cards)}</span> · tap the deck or a glowing card` : `<span class="bad">✕ not a single, set or run</span>`; }
-}
-function log(t){ $('log').textContent = t; }
-async function banner(t, ms=1300){ const b=$('banner'); b.innerHTML=`<span>${t}</span>`; b.classList.add('on'); await sleep(ms); b.classList.remove('on'); await sleep(200); }
+const isMyTurn = v => v && v.phase==='turn' && v.turn===v.me && !v.busy && !v.players[v.me].out;
 
-/* ---- flow ---- */
-const CPU_NAMES=['mika','juno','oli'];
-function getPref(){ try { return +localStorage.getItem('yaniv-cpus') || 2; } catch { return 2; } }
-function setupGame(){
-  const cur=getPref();
-  $('sheet').innerHTML = `<h2>new game</h2><p>How many CPU opponents?</p>
-    <div style="display:flex;gap:10px;margin-top:10px">${[1,2,3].map(n=>`<button class="neo ${n===cur?'':'ghost'}" data-n="${n}" style="flex:1;font-size:18px">${n}</button>`).join('')}</div>
-    <p style="opacity:.6;font-size:12px;margin-top:14px">Total of 7 or less to call Yaniv. Exactly 100 → back to 50. Over 100 → out.</p>`;
-  $('modal').classList.remove('hidden');
-  $('sheet').querySelectorAll('button[data-n]').forEach(b=>b.onclick=()=>{ const n=+b.dataset.n; try{ localStorage.setItem('yaniv-cpus', n); }catch{} newGame(n); });
-}
-async function newGame(n){
-  g = newMatch(['you', ...CPU_NAMES.slice(0,n)]); g.starter=Math.floor(Math.random()*g.players.length);
-  $('seats').innerHTML = g.players.map((_,i)=>`<div class="seat" id="seat${i}"></div>`).join('');
-  await startRound();
-}
-async function startRound(){
-  busy=true; selected.clear(); jit.clear(); $('modal').classList.add('hidden'); log('');
-  prepareRound(g, ALL); layout();
-  requestAnimationFrame(()=>els.forEach(el=>el.classList.remove('notrans')));
-  await sleep(420);
-  for (let k=0;k<5;k++) for (const p of g.players) if (!p.out){ p.hand.push(g.deck.pop()); layout(); await sleep(45); }
-  g.pile.push({type:'single', ordered:[g.deck.pop()], by:-1});
-  g.turn=g.starter; g.phase='turn';
-  log(`round ${g.round} · ${g.players[g.turn].name} starts`);
-  await sleep(300); busy=false; nextTurn();
-}
-function nextTurn(){
-  layout();
-  if (g.phase!=='turn') return;
-  if (g.turn!==0) cpuTurn();
-}
-function describe(name, cards, src){
-  return `${name} ▸ dumps ${cards.map(cardTxt).join(' ')} ▸ ${src==='deck' ? 'draws' : 'takes '+cardTxt(src)}`;
-}
-async function cpuTurn(){
-  busy=true; layout();
-  await sleep(750);
-  const pi=g.turn, d=cpuDecide(g, pi);
-  if (d.yaniv) return yanivUI(pi);
-  const prev=discardStep(g, pi, d.cards); layout(); await sleep(520);
-  drawStep(g, pi, d.src, prev); log(describe(g.players[pi].name, d.cards, d.src)); layout(); await sleep(420);
-  busy=false; nextTurn();
-}
-async function humanTurn(src){
-  const cards=[...selected].map(id=>ALL[id]);
-  if (!analyzeMeld(cards)){ $('info').innerHTML = `<span class="bad">select a single, set or run to discard first</span>`; return; }
-  busy=true; selected.clear();
-  const prev=discardStep(g, 0, cards); layout(); await sleep(420);
-  drawStep(g, 0, src, prev); log(describe('you', cards, src)); layout(); await sleep(380);
-  busy=false; nextTurn();
-}
-async function yanivUI(pi){
-  busy=true;
-  const r=callYaniv(g, pi); layout();
-  await banner(`${g.players[pi].name}: yaniv!`);
-  if (r.assafers.length) await banner(`assaf! ${r.assafers.map(i=>g.players[i].name).join(' + ')}`);
-  showResults(r);
-}
-function showResults(r){
-  const rows = r.res.map(x=>{
-    const p=g.players[x.i];
-    const tags = (x.i===r.caller ? `<span class="tag ${r.assafers.length?'o':'w'}">${r.assafers.length?'CAUGHT':'YANIV'}</span>` : '')
-      + (r.assafers.includes(x.i) ? '<span class="tag a">ASSAF</span>' : '') + (r.tied.includes(x.i) ? '<span class="tag a">DRAW</span>' : '')
-      + (x.note==='reset' ? '<span class="tag r">100→50</span>' : '') + (x.note==='out' ? '<span class="tag o">OUT</span>' : '');
-    return `<div class="row"><div class="n">${p.name}</div><div class="cards">${p.hand.map(cardTxt).join(' ')}${tags}</div><div>Σ${x.total}</div><div class="add">+${x.add}</div><div class="s">${x.score}</div></div>`;
-  }).join('');
-  let head, sub, btn;
-  if (r.over){
-    const s=stats(); r.won ? s.w++ : s.l++; saveStats(s);
-    head = r.won ? 'last one standing' : 'game over';
-    sub = (r.won ? 'Every rival went past 100.' : 'You went over 100. Game over.') + ` <br><span style="opacity:.6">Record ${s.w}–${s.l}</span>`;
-    btn = 'new game';
-  } else {
-    head = `round ${g.round}`;
-    const nm=i=>g.players[i].name;
-    sub = r.assafers.length ? `${nm(r.caller)} called Yaniv on ${r.ct} but ${r.assafers.map(nm).join(' + ')} had less: +30 to ${nm(r.caller)}.`
-        : `${nm(r.caller)} called Yaniv on ${r.ct} and scores nothing.` ;
-    if (r.tied.length) sub += ` ${r.tied.map(nm).join(' + ')} drew level and score nothing.`;
-    btn = 'next round';
+function render(v){
+  lastV=v; pending=false;
+  table.style.visibility='visible';
+  $('controls').style.visibility='visible';
+  const W=innerWidth, H=innerHeight, me=v.me, P=v.players, n=P.length;
+  CWp=Math.round(Math.max(54, Math.min(96, W/5.4, H/7.4))); CHp=Math.round(CWp*1.4);
+  document.documentElement.style.setProperty('--cw', CWp+'px'); document.documentElement.style.setProperty('--ch', CHp+'px');
+  const midY=Math.round(H*0.42-CHp/2), deckX=W/2-CWp*1.95, dcx=W/2+CWp*0.55, handY=H-CHp-16;
+  const others=[]; for (let k=1;k<n;k++) others.push((me+k)%n);
+  const nc=others.length, seatY=58, sc=(W<520 && nc===3) ? 0.48 : 0.56;
+  const seatPos={}; others.forEach((pi,k)=>seatPos[pi]={cx:W*(k+0.5)/nc, y:seatY});
+  const reveal=v.phase==='roundover';
+  const mine=P[me].hand||[];
+  const mineIds=new Set(mine.map(c=>c.id));
+  for (const id of [...selected]) if (!mineIds.has(id)) selected.delete(id);
+
+  const pos=new Map();
+  const dn=Math.min(v.deckCount, 14);
+  for (let i=0;i<dn;i++) pos.set('d'+i,{x:deckX-i*0.6, y:midY-i*0.6, z:10+i, down:true, flat:i>0&&i<dn-1, back:true});
+  let oz=0; const top=v.pile[v.pile.length-1];
+  v.pile.slice(0,-1).forEach(set=>set.cards.forEach(c=>{ const j=J(c.id); pos.set(c.id,{x:dcx-CWp*0.62+j.x*0.6, y:midY-CHp*0.1+j.y*0.6, r:j.r*0.6, z:100+(oz++), old:true, card:c, by:set.by}); }));
+  if (top){ const m=top.cards.length, step=CWp*0.52; top.cards.forEach((c,k)=>pos.set(c.id,{x:dcx-CWp/2+(k-(m-1)/2)*step, y:midY, z:400+k, card:c, by:top.by})); }
+  const hand=sortedHand(mine), hn=hand.length;
+  const sp=hn>1 ? Math.min(CWp*1.06, (W-20-CWp)/(hn-1)) : 0, x0=(W-(CWp+(hn-1)*sp))/2;
+  hand.forEach((c,i)=>pos.set(c.id,{x:x0+i*sp, y:handY-(selected.has(c.id)?CHp*0.24:0), z:600+i, card:c, mine:true}));
+  others.forEach(pi=>{
+    const p=P[pi], s=seatPos[pi], cards=p.hand, m=cards?cards.length:p.n;
+    const step=CWp*sc*(cards?(nc===3?0.42:0.62):0.32), wTot=CWp*sc+(m-1)*step;
+    for (let i=0;i<m;i++){
+      const base={x:s.cx-wTot/2+i*step, y:seatY, s:sc, z:500+i};
+      if (cards) pos.set(cards[i].id,{...base, card:cards[i], reveal:true});
+      else pos.set(`o${pi}_${i}`,{...base, down:true, back:true});
+    }
+  });
+
+  const myTurn=isMyTurn(v);
+  const picks=myTurn && top ? pickOptions({type:top.type, ordered:top.cards}).map(c=>c.id) : [];
+  const deckFrom={x:deckX, y:midY, z:300, down:true};
+  for (const [key,p] of pos){
+    const map=p.back ? backEls : faceEls;
+    let el=map.get(key);
+    if (!el){
+      el = p.back ? makeBack(key) : makeFace(p.card); map.set(key, el);
+      let from = deckFrom;
+      if (p.back && String(key).startsWith('d')) from = {...p};
+      else if (p.reveal) from = {...p, down:true};
+      else if (!p.back && !p.mine && p.by>=0 && seatPos[p.by]) from = {x:seatPos[p.by].cx-CWp*sc/2, y:seatY, s:sc, z:p.z, down:true};
+      spawn(el, from);
+    }
+    place(el, p);
+    el.style.opacity='';
+    el.classList.toggle('sel', selected.has(key));
+    el.classList.toggle('pick', myTurn && (picks.includes(key) || key==='d'+(dn-1)));
   }
-  $('sheet').innerHTML = `<h2>${head}</h2><p>${sub}</p>${rows}<div class="act"><button class="neo" id="btnNext">${btn}</button></div>`;
-  $('modal').classList.remove('hidden');
-  $('btnNext').onclick = () => r.over ? setupGame() : startRound();
+  for (const [key,el] of [...faceEls]) if (!pos.has(key)){
+    faceEls.delete(key);
+    const s = v.lastTake!=null ? seatPos[v.lastTake] : null;
+    if (s){ place(el,{x:s.cx-CWp*sc/2, y:seatY, s:sc, z:550, down:true}); setTimeout(()=>el.remove(), 450); }
+    else { el.style.opacity='0'; setTimeout(()=>el.remove(), 350); }
+  }
+  for (const [key,el] of [...backEls]) if (!pos.has(key)){ backEls.delete(key); el.remove(); }
+
+  // seats
+  const box=$('seats');
+  if (box.children.length!==n){ box.innerHTML=P.map((_,i)=>`<div class="seat" id="seat${i}"></div>`).join(''); }
+  P.forEach((p,i)=>{
+    const el=$('seat'+i);
+    const tag = i===me ? 'you' : p.kind==='cpu' ? 'cpu' : (v.solo ? '' : '<span class="dot"></span>');
+    const meta = p.out ? 'out' : `${p.n} card${p.n===1?'':'s'}${i===me?` · Σ ${handVal(mine)}`:''}`;
+    el.innerHTML=`<div class="nm"><span>${esc(p.name)}<span class="who">${tag}</span></span><span class="sc">${p.score}</span></div><div class="bar"><i style="width:${Math.min(100,p.score)}%"></i></div><div class="meta">${meta}</div>`;
+    el.classList.toggle('turn', v.phase==='turn' && v.turn===i);
+    el.classList.toggle('out', p.out);
+    if (i===me){ el.style.left='10px'; el.style.top=(handY-CHp*0.24-46-el.offsetHeight-6)+'px'; }
+    else { const s=seatPos[i]; el.style.left=Math.max(6, Math.min(W-el.offsetWidth-6, s.cx-el.offsetWidth/2))+'px'; el.style.top=(seatY+CHp*sc+8)+'px'; }
+  });
+  $('controls').style.top=(handY-CHp*0.24-44)+'px';
+  $('log').style.top=(midY+CHp+12)+'px';
+  $('log').textContent=v.log||'';
+  $('btnYaniv').classList.toggle('hidden', !(myTurn && handVal(mine)<=YANIV_MAX));
+  const info=$('info');
+  if (P[me].out && !reveal) info.innerHTML=`<span style="opacity:.7">you’re out — watching</span>`;
+  else if (!myTurn){
+    const t=P[v.turn];
+    info.innerHTML = v.phase==='turn' && t ? `<span style="opacity:.7">${t.kind==='cpu' ? esc(t.name)+' is thinking…' : 'waiting for '+esc(t.name)+'…'}</span>` : '';
+  } else {
+    const cards=mine.filter(c=>selected.has(c.id));
+    if (!cards.length) info.innerHTML=`select cards to discard`;
+    else { const m=analyzeMeld(cards); info.innerHTML = m ? `<span class="ok">${m.type} ▸ −${handVal(cards)}</span> · tap the deck or a glowing card` : `<span class="bad">✕ not a single, set or run</span>`; }
+  }
+  if (v.banner && v.banner.seq!==lastBannerSeq){ lastBannerSeq=v.banner.seq; flashBanner(v.banner.t); }
+  if (v.result && shownResult!==v.result.round+':'+v.result.caller) { shownResult=v.result.round+':'+v.result.caller; showResult(v); }
+  if (!v.result && shownResult){ shownResult=null; hideSheet(); }
 }
-function onCardClick(c){
-  if (!g || busy || g.phase!=='turn' || g.turn!==0) return;
-  const me=g.players[0];
-  if (me.hand.includes(c)){ selected.has(c.id) ? selected.delete(c.id) : selected.add(c.id); layout(); return; }
-  if (g.deck.includes(c)) return humanTurn('deck');
-  if (pickOptions(g.pile[g.pile.length-1]).includes(c)) return humanTurn(c);
+async function flashBanner(t){ const b=$('banner'); b.innerHTML=`<span>${esc(t)}</span>`; b.classList.add('on'); await sleep(1300); b.classList.remove('on'); }
+
+function showResult(v){
+  const r=v.result, P=v.players, me=v.me, nm=i=>esc(P[i].name);
+  const rows=r.rows.map(x=>{
+    const tags=(x.i===r.caller ? `<span class="tag ${r.assafers.length?'o':'w'}">${r.assafers.length?'caught':'yaniv'}</span>` : '')
+      + (r.assafers.includes(x.i) ? '<span class="tag a">assaf</span>' : '') + (r.tied.includes(x.i) ? '<span class="tag a">draw</span>' : '')
+      + (x.note==='reset' ? '<span class="tag r">100→50</span>' : '') + (x.note==='out' ? '<span class="tag o">out</span>' : '');
+    return `<div class="row"><div class="n">${nm(x.i)}</div><div class="cards">${x.cards.map(esc).join(' ')}${tags}</div><div>Σ${x.total}</div><div class="add">+${x.add}</div><div class="s">${x.score}</div></div>`;
+  }).join('');
+  let head, sub;
+  if (r.over){
+    const iWon = r.winner===me, imHuman = P[me].kind!=='cpu';
+    if (imHuman){ const s=stats(); iWon ? s.w++ : s.l++; saveStats(s); }
+    head = iWon ? 'you win!' : (r.winner>=0 ? `${nm(r.winner)} wins` : 'game over');
+    sub = P[me].out ? 'You went over 100.' : 'Last one standing.';
+    const s=stats(); sub += ` <span style="opacity:.6">Your record ${s.w}–${s.l}</span>`;
+  } else {
+    head = `round ${r.round}`;
+    sub = r.assafers.length ? `${nm(r.caller)} called yaniv on ${r.ct} but ${r.assafers.map(nm).join(' + ')} had less: +30 to ${nm(r.caller)}.` : `${nm(r.caller)} called yaniv on ${r.ct} and scores nothing.`;
+    if (r.tied.length) sub += ` ${r.tied.map(nm).join(' + ')} drew level and score nothing.`;
+  }
+  let actions;
+  if (v.host || v.solo) actions = `<button class="neo" data-act="next">${r.over ? (v.solo ? 'new game' : 'back to room') : 'next round'}</button>`;
+  else actions = `<span style="color:var(--soft);font-size:13px;align-self:center">waiting for the host…</span>`;
+  showSheet(`<h2>${head}</h2><p>${sub}</p>${rows}<div class="act">${actions}</div>`);
 }
+
+/* ---------- input ---------- */
+function onFaceClick(id){
+  const v=lastV; if (!isMyTurn(v) || pending) return;
+  const mine=v.players[v.me].hand||[];
+  if (mine.some(c=>c.id===id)){ selected.has(id) ? selected.delete(id) : selected.add(id); render(v); return; }
+  const top=v.pile[v.pile.length-1];
+  if (top && pickOptions({type:top.type, ordered:top.cards}).some(c=>c.id===id)) doMove(id);
+}
+function onBackClick(key){ if (String(key).startsWith('d')) doMove('deck'); }
+function doMove(src){
+  const v=lastV; if (!isMyTurn(v) || pending) return;
+  const mine=v.players[v.me].hand||[], cards=mine.filter(c=>selected.has(c.id));
+  if (!analyzeMeld(cards)){ $('info').innerHTML=`<span class="bad">select a single, set or run to discard first</span>`; return; }
+  pending=true; const ids=cards.map(c=>c.id); selected.clear();
+  act({a:'move', cards:ids, src});
+}
+
+/* ================= MENUS ================= */
+function showSheet(html){ $('sheet').innerHTML=html; $('modal').classList.remove('hidden'); }
+function hideSheet(){ $('modal').classList.add('hidden'); }
+function nameField(){ return `<input class="inp" id="nm" maxlength="12" placeholder="your name" value="${esc(savedName())}" autocomplete="off">`; }
+function readName(){ const n=cleanName(($('nm')||{}).value); try { localStorage.setItem('yaniv-name', n); } catch {} return n; }
+function urlRoom(){ try { return (new URLSearchParams(location.search).get('room')||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4); } catch { return ''; } }
+function showMenu(err){
+  role='none';
+  const code=urlRoom();
+  showSheet(`<h2>yaniv · 100</h2><p>Get your hand to 7 or less and call yaniv. Stay under 100.</p>
+    ${err ? `<p class="err">${esc(err)}</p>` : ''}
+    <div class="menu">${nameField()}
+      <button class="neo" data-act="solo">play vs cpu</button>
+      <div class="divider">play with friends</div>
+      <button class="neo" data-act="create">create a room</button>
+      <div class="joinrow"><input class="inp" id="code" maxlength="4" placeholder="CODE" value="${esc(code)}" autocomplete="off"><button class="neo" data-act="join">join</button></div>
+    </div>`);
+}
+function showSoloSetup(){
+  role='none';
+  let cur=2; try { cur=+localStorage.getItem('yaniv-cpus')||2; } catch {}
+  showSheet(`<h2>play vs cpu</h2><p>How many CPU opponents?</p>
+    <div class="btnrow">${[1,2,3].map(k=>`<button class="neo ${k===cur?'':'ghost'}" data-act="solo-${k}" style="font-size:18px">${k}</button>`).join('')}</div>
+    <div class="btnrow"><button class="neo ghost" data-act="menu">back</button></div>`);
+}
+function startSolo(k){
+  try { localStorage.setItem('yaniv-cpus', k); } catch {}
+  leave(true); role='solo';
+  seats=[{name:cleanName(savedName()||'you'), kind:'local'}, ...CPU_NAMES.slice(0,k).map(n=>({name:n, kind:'cpu'}))];
+  startMatch();
+}
+function inviteLink(){ return location.origin+location.pathname+'?room='+roomCode; }
+function seatList(list, canEdit){
+  return `<ul class="plist">${list.map((s,i)=>`<li><span>${esc(s.name)} <span class="k">${s.kind==='local'?'host':s.kind==='cpu'?'cpu':'<span class="dot"></span>online'}</span></span>${canEdit && s.kind!=='local' ? `<button class="x" data-act="rm-${i}" aria-label="remove">×</button>` : ''}</li>`).join('')}
+    ${Array.from({length:MAX_SEATS-list.length},()=>`<li style="opacity:.45"><span>empty seat</span></li>`).join('')}</ul>`;
+}
+function showHostLobby(){
+  showSheet(`<h2>your room</h2><div class="code">${roomCode}</div>
+    <p>Friends open this page and enter the code, or use the invite link. 2–4 players.</p>
+    <div class="btnrow"><button class="neo ghost" data-act="share">share invite link</button></div>
+    ${seatList(seats, true)}
+    <div class="btnrow">
+      ${seats.length<MAX_SEATS ? `<button class="neo ghost" data-act="addcpu">+ cpu</button>` : ''}
+      <button class="neo" data-act="start" ${seats.length<2?'disabled':''}>start</button>
+    </div>
+    <div class="btnrow"><button class="neo ghost" data-act="leave">close room</button></div>`);
+}
+function showClientLobby(m){
+  showSheet(`<h2>room</h2><div class="code">${esc(m.code)}</div>
+    <p>You’re in. Waiting for the host to start…</p>${seatList(m.seats||[], false)}
+    <div class="btnrow"><button class="neo ghost" data-act="leave">leave</button></div>`);
+}
+async function share(){
+  const url=inviteLink();
+  try { if (navigator.share){ await navigator.share({title:'yaniv · 100', text:`Join my yaniv room: ${roomCode}`, url}); return; } } catch { return; }
+  try { await navigator.clipboard.writeText(url); flashBanner('link copied'); } catch { prompt('Copy this link:', url); }
+}
+$('sheet').addEventListener('click', e=>{
+  const b=e.target.closest('[data-act]'); if (!b) return;
+  const a=b.dataset.act;
+  if (a==='solo'){ readName(); showSoloSetup(); }
+  else if (a.startsWith('solo-')) startSolo(+a.slice(5));
+  else if (a==='menu') showMenu();
+  else if (a==='create') createRoom(readName());
+  else if (a==='join') joinRoom(readName(), ($('code')||{}).value);
+  else if (a==='share') share();
+  else if (a==='addcpu') addCpu();
+  else if (a.startsWith('rm-')) removeSeat(+a.slice(3));
+  else if (a==='start'){ if (seats.length>=2) startMatch(); }
+  else if (a==='leave') leave();
+  else if (a==='next') hostNext();
+});
+$('sheet').addEventListener('keydown', e=>{ if (e.key==='Enter' && e.target.id==='code') joinRoom(readName(), e.target.value); });
+
 function showRules(){
-  $('sheet').innerHTML = `<h2>rules</h2><ul>
+  $('rulesSheet').innerHTML = `<h2>rules</h2><ul>
   <li>Keep your score <b>under 100</b>. Lowest hand wins each round.</li>
   <li>Card values: A = 1, 2–10 are worth their number, <b>J, Q and K are worth 10</b>, Joker = 0.</li>
-  <li>Your turn: discard a <b>single</b>, a <b>set</b> (2+ of the same rank) or a <b>run</b> (3+ in a row, same suit; jokers fill gaps). Then take a card from the <b>deck</b> or from the <b>previous player’s discard</b> (any card of a set, an end card of a run).</li>
+  <li>Your turn: discard a <b>single</b>, a <b>set</b> (2+ of the same rank) or a <b>run</b> (3+ in a row, any suits — e.g. 3-4-5 or J-Q-K; jokers fill gaps). Then take a card from the <b>deck</b> or from the <b>previous player’s discard</b> (any card of a set, an end card of a run).</li>
   <li>Tap cards to select, then tap the deck or a glowing card.</li>
   <li><b>YANIV</b>: at the start of your turn, if your hand totals 7 or less, call it. Everyone else adds their hand total; you add 0.</li>
   <li><b>DRAW</b>: anyone with the same total as the caller scores 0.</li>
   <li><b>ASSAF</b>: if anyone has a lower total, the caller takes <b>+30</b>, the lowest hand scores 0, and everyone else adds their hand as normal.</li>
   <li>Hit <b>exactly 100</b> → reset to 50. Go <b>over 100</b> → you’re out.</li>
-  <li>Outlast every CPU to win. Choose 1–3 opponents with “new”.</li></ul>
-  <div class="act"><button class="neo" id="btnClose">got it</button></div>`;
-  $('modal').classList.remove('hidden');
-  $('btnClose').onclick = () => $('modal').classList.add('hidden');
+  <li><b>Online</b>: one player creates a room and shares the 4-letter code or link. The host’s browser runs the game, so the host needs to keep the page open. If someone drops out, a CPU takes their seat.</li></ul>
+  <div class="act"><button class="neo" id="btnCloseRules">got it</button></div>`;
+  $('rulesModal').classList.remove('hidden');
+  $('btnCloseRules').onclick = () => $('rulesModal').classList.add('hidden');
 }
-$('btnYaniv').onclick = () => { if (!busy && g.phase==='turn' && g.turn===0 && handVal(g.players[0].hand)<=YANIV_MAX) yanivUI(0); };
-$('btnSort').onclick = () => { sortMode = sortMode==='suit' ? 'rank' : 'suit'; $('btnSort').textContent = sortMode==='suit' ? 'sort ♠' : 'sort #'; layout(); };
-$('btnSort').textContent = 'sort ♠';
+$('btnYaniv').onclick = () => { if (isMyTurn(lastV) && !pending && handVal(lastV.players[lastV.me].hand||[])<=YANIV_MAX){ pending=true; act({a:'yaniv'}); } };
+$('btnSort').onclick = () => { sortMode = sortMode==='suit' ? 'rank' : 'suit'; $('btnSort').textContent = sortMode==='suit' ? 'sort ♠' : 'sort #'; if (lastV) render(lastV); };
 $('btnRules').onclick = showRules;
-$('btnNew').onclick = () => { if (!busy || !g || g.phase==='roundover') setupGame(); };
-$('modal').addEventListener('click', e => { if (e.target.id==='modal' && g && g.phase==='turn') $('modal').classList.add('hidden'); });
-addEventListener('resize', layout);
+$('btnMenu').onclick = () => {
+  if (role==='host' || role==='client'){ if (!confirm(role==='host' ? 'Close the room for everyone?' : 'Leave this room?')) return; }
+  leave(true); showMenu();
+};
+addEventListener('resize', ()=>{ if (lastV) render(lastV); });
+addEventListener('beforeunload', ()=>{ try { if (peer) peer.destroy(); } catch {} });
 
 (async ()=>{
   try { await Promise.race([Promise.all([document.fonts.load('600 20px "Pixelify Sans"'), document.fonts.load('14px "DM Sans"')]), sleep(1200)]); } catch {}
   $('loading').style.opacity=0; setTimeout(()=>$('loading').remove(), 500);
-  setupGame();
+  clearTable();
+  showMenu();
 })();
+
 })();
 </script>
 
