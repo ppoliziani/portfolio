@@ -26,7 +26,7 @@
 
   .seat{position:fixed;z-index:15;font-size:12px;min-width:104px;padding:7px 10px;background:#ffffffb8;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-radius:14px;box-shadow:0 4px 18px #5a4f8a1f;transition:box-shadow .3s}
   .seat .nm{font-family:'Pixelify Sans';font-size:14px;display:flex;justify-content:space-between;gap:8px}
-  .seat .sc{color:var(--soft)}
+  .seat .sc{color:var(--ink);font-family:'DM Sans',system-ui,sans-serif;font-weight:700;font-size:15px;font-variant-numeric:tabular-nums lining-nums}
   .seat .bar{height:5px;background:#3b3a4a12;margin-top:5px;border-radius:3px;overflow:hidden;position:relative}
   .seat .bar i{position:absolute;left:0;top:0;bottom:0;background:var(--spec);border-radius:3px;transition:width .6s}
   .seat .meta{color:var(--soft);font-size:11px;margin-top:3px}
@@ -79,10 +79,10 @@
   .sheet p{color:var(--soft);line-height:1.5;font-size:14px}
   .sheet ul{padding-left:18px;line-height:1.6;font-size:14px}
   .sheet b{font-weight:700}
-  .row{display:grid;grid-template-columns:52px 1fr 38px 46px 40px;gap:6px;align-items:center;padding:9px 0;border-bottom:1px solid #3b3a4a12;font-size:13px}
+  .row{font-variant-numeric:tabular-nums;display:grid;grid-template-columns:52px 1fr 38px 46px 40px;gap:6px;align-items:center;padding:9px 0;border-bottom:1px solid #3b3a4a12;font-size:13px}
   .row .n{font-family:'Pixelify Sans';font-size:14px}
   .row .cards{color:var(--soft);font-size:12px;word-break:break-word}
-  .row .add{color:var(--m)} .row .s{text-align:right;font-family:'Pixelify Sans';font-size:15px}
+  .row .add{color:var(--m)} .row .s{text-align:right;font-family:'DM Sans',system-ui,sans-serif;font-weight:700;font-size:15px;font-variant-numeric:tabular-nums}
   .tag{display:inline-block;font-size:10px;padding:1px 6px;margin-left:4px;border-radius:999px;background:#3b3a4a0d}
   .tag.r{color:#3f8f6a} .tag.o{color:var(--m)} .tag.a{color:#7a63e0} .tag.w{color:#3f8f6a}
   .sheet .act{display:flex;justify-content:flex-end;margin-top:16px}
@@ -118,13 +118,14 @@
 <div id="hud">
   <div class="title">yaniv <span>· 100</span></div>
   <div class="sp"></div>
+  <button class="hb hidden" id="btnRoom">room</button>
   <button class="hb" id="btnRules">rules</button>
   <button class="hb" id="btnMenu">menu</button>
 </div>
 <div id="seats"></div>
 <div id="log"></div>
 <div id="controls">
-  <button class="neo ghost" id="btnSort">sort #</button>
+  <button class="neo ghost" id="btnSort">A → K</button>
   <div id="info"></div>
   <button class="neo m hidden" id="btnYaniv">yaniv!</button>
 </div>
@@ -140,7 +141,7 @@
 // ==LOGIC START==
 const SUITS = ['♠','♥','♦','♣'];
 function makeDeck(){ const d=[]; let id=0; for (const s of SUITS) for (let r=1;r<=13;r++) d.push({id:id++, rank:r, suit:s, joker:false});
-  d.push({id:id++, rank:0, suit:'★', joker:true}); d.push({id:id++, rank:0, suit:'★', joker:true}); return d; }
+  return d; }
 function shuffle(a){ for (let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
 const val = c => c.joker ? 0 : Math.min(c.rank, 10);
 const rl = c => c.joker ? '★' : ({1:'A',11:'J',12:'Q',13:'K'}[c.rank] || String(c.rank));
@@ -174,7 +175,7 @@ function pickOptions(set){
 }
 function newMatch(names){ return {players:names.map((n,i)=>({name:n, cpu:i>0, hand:[], score:0, out:false})), deck:[], pile:[], turn:0, starter:0, phase:'idle', round:0}; }
 function prepareRound(g, all){ g.deck=shuffle([...all]); g.pile=[]; g.players.forEach(p=>p.hand=[]); g.round++; }
-function dealRound(g){ for (let k=0;k<5;k++) for (const p of g.players) if (!p.out) p.hand.push(g.deck.pop());
+function dealRound(g){ for (let k=0;k<(g.handSize||5);k++) for (const p of g.players) if (!p.out) p.hand.push(g.deck.pop());
   g.pile.push({type:'single', ordered:[g.deck.pop()], by:-1}); g.turn=g.starter; g.phase='turn'; }
 function nextAlive(g, i){ let j=i; do { j=(j+1)%g.players.length; } while (g.players[j].out); return j; }
 function discardStep(g, pi, cards){
@@ -237,7 +238,7 @@ function cpuDecide(g, pi){
     // taking back a card worth as much as you dumped makes no progress, so nudge towards the deck
     // only take from the discard if it lowers your total or makes a pair — otherwise draw (stops pass-the-card loops)
     const useful = picks.filter(c => val(c) < dv || rem.some(x=>!x.joker && !c.joker && x.rank===c.rank));
-    const opts=[{src:'deck', v:6.3, b:0}, ...useful.map(c=>({src:c, v:val(c), b:synergy(c,rem)}))];
+    const opts=[{src:'deck', v:6.5, b:0}, ...useful.map(c=>({src:c, v:val(c), b:synergy(c,rem)}))];
     for (const o of opts){ const s = rv + o.v - o.b - cards.length*0.01; if (!best || s < best.s) best={s, cards, src:o.src}; }
   }
   return best;
@@ -264,6 +265,9 @@ let role = 'none';          // 'none' | 'solo' | 'host' | 'client'
 let peer = null, hostConn = null, roomCode = '';
 let g = null, busy = false;
 let seats = [];             // lobby seats: {name, kind:'local'|'remote'|'cpu', conn}
+let handSize = (()=>{ try { return +localStorage.getItem('yaniv-hand')===7 ? 7 : 5; } catch { return 5; } })();
+function setHandSize(k){ handSize = k===7 ? 7 : 5; try { localStorage.setItem('yaniv-hand', handSize); } catch {} if (role==='host' && !g) updateLobby(); else if (role==='none') showSoloSetup(); }
+const handPicker = () => `<div class="divider">cards each</div><div class="btnrow">${[5,7].map(k=>`<button class="neo ${k===handSize?'':'ghost'}" data-act="hand-${k}">${k} cards</button>`).join('')}</div>`;
 const ALL = makeDeck();
 const ui = {log:'', banner:null, bseq:0, result:null, lastTake:null};
 
@@ -275,9 +279,9 @@ function viewFor(seat){
     me:seat, phase:g.phase, turn:g.turn, round:g.round, busy,
     deckCount:g.deck.length,
     pile:g.pile.map(s=>({type:s.type, by:s.by, cards:s.ordered.map(pub)})),
-    players:g.players.map((p,i)=>({name:p.name, kind:p.kind, score:p.score, out:p.out, n:p.hand.length,
+    players:g.players.map((p,i)=>({name:p.name, kind:p.kind, away:!!p.away, score:p.score, out:p.out, n:p.hand.length,
       hand:(i===seat || reveal) ? p.hand.map(pub) : null})),
-    log:ui.log, banner:ui.banner, result:ui.result, lastTake:ui.lastTake,
+    log:ui.log, banner:ui.banner, result:ui.result, lastTake:ui.lastTake, code:roomCode, handSize:g.handSize,
     host:role==='host' && g.players[seat].kind==='local', solo:role==='solo'
   };
 }
@@ -293,6 +297,7 @@ function startMatch(){
   g = newMatch(seats.map(s=>s.name));
   g.players.forEach((p,i)=>{ p.kind=seats[i].kind; p.conn=seats[i].conn||null; p.cpu=p.kind==='cpu'; });
   g.starter = Math.floor(Math.random()*g.players.length);
+  g.handSize = handSize;
   ui.result=null; ui.log='';
   hideSheet();
   toRemotes({t:'start'});
@@ -302,7 +307,7 @@ async function startRound(){
   busy=true; ui.result=null; ui.log=''; ui.lastTake=null;
   prepareRound(g, ALL); g.phase='deal';
   sync(); await sleep(380);
-  for (let k=0;k<5;k++) for (const p of g.players) if (!p.out){ p.hand.push(g.deck.pop()); sync(); await sleep(70); }
+  for (let k=0;k<g.handSize;k++) for (const p of g.players) if (!p.out){ p.hand.push(g.deck.pop()); sync(); await sleep(g.handSize>5?55:70); }
   g.pile.push({type:'single', ordered:[g.deck.pop()], by:-1});
   g.turn=g.starter; g.phase='turn';
   ui.log=`round ${g.round} · ${g.players[g.turn].name} starts`;
@@ -382,7 +387,7 @@ function act(a){
 /* ---------- networking: host ---------- */
 function genCode(){ const L='ABCDEFGHJKLMNPQRSTUVWXYZ'; let c=''; for (let i=0;i<4;i++) c+=L[Math.floor(Math.random()*L.length)]; return c; }
 function toRemotes(m){ seats.forEach(s=>{ if (s.kind==='remote' && s.conn && s.conn.open) try { s.conn.send(m); } catch {} }); }
-function lobbyInfo(){ return {t:'lobby', code:roomCode, seats:seats.map(s=>({name:s.name, kind:s.kind}))}; }
+function lobbyInfo(){ return {t:'lobby', code:roomCode, hand:handSize, seats:seats.map(s=>({name:s.name, kind:s.kind}))}; }
 function createRoom(name){
   if (typeof Peer==='undefined') return showMenu('Online play needs an internet connection (PeerJS didn’t load).');
   leave(true);
@@ -405,7 +410,22 @@ function onHostData(conn, m){
   if (!m || typeof m!=='object') return;
   if (m.t==='hello'){
     if (seats.some(s=>s.conn===conn)) return;
-    if (g){ conn.send({t:'deny', why:'That game has already started.'}); return setTimeout(()=>conn.close(), 400); }
+    if (g){
+      // a player who dropped out can come back to their seat (and score) with the same name
+      const nm=cleanName(m.name).toLowerCase();
+      const away=g.players.map((_,i)=>i).filter(i=>g.players[i].away);
+      let i=away.find(i=>g.players[i].name.toLowerCase()===nm);
+      if (i===undefined && away.length===1) i=away[0];
+      if (i===undefined){
+        conn.send({t:'deny', why: away.length ? 'That game has already started. To take back your seat, join with the same name you used before.' : 'That game has already started.'});
+        return setTimeout(()=>conn.close(), 400);
+      }
+      const p=g.players[i]; p.kind='remote'; p.cpu=false; p.away=false; p.conn=conn;
+      if (seats[i]){ seats[i].kind='remote'; seats[i].conn=conn; }
+      conn.send({t:'start'});
+      ui.log=`${p.name} is back`;
+      return sync();
+    }
     if (seats.length>=MAX_SEATS){ conn.send({t:'deny', why:'That room is full.'}); return setTimeout(()=>conn.close(), 400); }
     seats.push({name:uniqueName(cleanName(m.name)), kind:'remote', conn});
     updateLobby();
@@ -420,9 +440,9 @@ function onHostClose(conn){
   const i=g.players.findIndex(p=>p.conn===conn);
   if (i<0 || g.players[i].kind!=='remote') return;
   const p=g.players[i]; const old=p.name;
-  p.kind='cpu'; p.cpu=true; p.conn=null;
+  p.kind='cpu'; p.cpu=true; p.conn=null; p.away=true;
   const s=seats.find(s=>s.conn===conn); if (s){ s.kind='cpu'; s.conn=null; }
-  ui.log=`${old} disconnected — a CPU takes over their seat`;
+  ui.log=`${old} dropped out — a CPU plays for them until they rejoin with code ${roomCode}`;
   sync();
   if (!busy && g.phase==='turn' && g.turn===i) nextTurn();
 }
@@ -444,7 +464,7 @@ function joinRoom(name, code){
     hostConn = peer.connect(PREFIX+code, {reliable:true});
     hostConn.on('open', ()=>{ clearTimeout(timer); hostConn.send({t:'hello', name}); });
     hostConn.on('data', onClientData);
-    hostConn.on('close', ()=>{ if (role==='client'){ leave(true); showMenu('The host left or the connection dropped.'); } });
+    hostConn.on('close', ()=>{ if (role==='client'){ const c=roomCode; leave(true); showMenu('Disconnected. If the game is still going, tap join to take back your seat — same name, same score.', c); } });
   });
   peer.on('error', e=>{
     if (role!=='client') return;
@@ -469,7 +489,7 @@ function leave(silent){
 
 /* ================= CLIENT RENDERER (every player, including the host, draws from a view) ================= */
 const faceEls=new Map(), backEls=new Map();
-let lastV=null, selected=new Set(), sortMode='rank', pending=false, lastBannerSeq=0, shownResult=null, CWp=80, CHp=112;
+let lastV=null, selected=new Set(), sortMode=(()=>{ try { return localStorage.getItem('yaniv-sort')||'asc'; } catch { return 'asc'; } })(), pending=false, lastBannerSeq=0, shownResult=null, CWp=80, CHp=112;
 const jit=new Map();
 const J = id => { if (!jit.has(id)) jit.set(id,{x:(Math.random()-.5)*14, y:(Math.random()-.5)*10, r:(Math.random()-.5)*24}); return jit.get(id); };
 
@@ -477,8 +497,7 @@ function makeFace(c){
   const el=document.createElement('div');
   el.className='card '+colCls(c);
   const two = rl(c).length>1 ? ' two' : '';
-  const badge = c.joker || c.rank===1 ? `<div class="v">=${val(c)}</div>` : '';
-  el.innerHTML=`<div class="flip"><div class="face front"><div class="cr${two}">${c.joker?'★':rl(c)}<i>${c.joker?'':c.suit}</i></div><div class="big${two}">${c.joker?'★':rl(c)}<i>${c.joker?'joker':c.suit}</i></div>${badge}</div><div class="face back"><b>y</b></div></div>`;
+  el.innerHTML=`<div class="flip"><div class="face front"><div class="cr${two}">${c.joker?'★':rl(c)}<i>${c.joker?'':c.suit}</i></div><div class="big${two}">${c.joker?'★':rl(c)}<i>${c.joker?'joker':c.suit}</i></div></div><div class="face back"><b>y</b></div></div>`;
   el.addEventListener('click', ()=>onFaceClick(c.id));
   return el;
 }
@@ -501,6 +520,7 @@ function spawn(el, from){
   el.getBoundingClientRect(); el.classList.remove('notrans');
 }
 function clearTable(){
+  if ($('btnRoom')) $('btnRoom').classList.add('hidden');
   faceEls.forEach(el=>el.remove()); backEls.forEach(el=>el.remove()); faceEls.clear(); backEls.clear(); jit.clear();
   lastV=null; selected.clear(); pending=false; shownResult=null;
   $('seats').innerHTML=''; $('log').textContent=''; $('info').innerHTML=''; $('btnYaniv').classList.add('hidden');
@@ -508,7 +528,9 @@ function clearTable(){
 }
 function sortedHand(h){
   const so={'♠':0,'♥':1,'♣':2,'♦':3,'★':4};
-  return [...h].sort(sortMode==='suit' ? (a,b)=>so[a.suit]-so[b.suit] || a.rank-b.rank : (a,b)=>(a.joker?99:a.rank)-(b.joker?99:b.rank) || so[a.suit]-so[b.suit]);
+  if (sortMode==='suit') return [...h].sort((a,b)=>so[a.suit]-so[b.suit] || a.rank-b.rank);
+  const dir = sortMode==='desc' ? -1 : 1;
+  return [...h].sort((a,b)=>dir*(a.rank-b.rank) || so[a.suit]-so[b.suit]);
 }
 const isMyTurn = v => v && v.phase==='turn' && v.turn===v.me && !v.busy && !v.players[v.me].out;
 
@@ -533,7 +555,23 @@ function render(v){
   for (let i=0;i<dn;i++) pos.set('d'+i,{x:deckX-i*0.6, y:midY-i*0.6, z:10+i, down:true, flat:i>0&&i<dn-1, back:true});
   let oz=0; const top=v.pile[v.pile.length-1];
   v.pile.slice(0,-1).forEach(set=>set.cards.forEach(c=>{ const j=J(c.id); pos.set(c.id,{x:dcx-CWp*0.62+j.x*0.6, y:midY-CHp*0.1+j.y*0.6, r:j.r*0.6, z:100+(oz++), old:true, card:c, by:set.by}); }));
-  if (top){ const m=top.cards.length, step=CWp*0.52; top.cards.forEach((c,k)=>pos.set(c.id,{x:dcx-CWp/2+(k-(m-1)/2)*step, y:midY, z:400+k, card:c, by:top.by})); }
+  const myTurnNow=isMyTurn(v);
+  const pickIds = top ? pickOptions({type:top.type, ordered:top.cards}).map(c=>c.id) : [];
+  if (top){
+    const m=top.cards.length;
+    if (top.type==='run' && m>=3){
+      // middle cards tucked together; the two takeable ends pulled out
+      const edge=CWp*0.6, inner=CWp*0.28, width=edge*2+inner*(m-3);
+      top.cards.forEach((c,k)=>{
+        const off = k===0 ? 0 : k===m-1 ? width : edge+inner*(k-1);
+        const first=k===0, last=k===m-1;
+        pos.set(c.id,{x:dcx-CWp/2-width/2+off, y:midY+(first?CHp*0.07:0)-(last?CHp*0.12:0), r:first?-7:last?4:0, z:400+k, card:c, by:top.by});
+      });
+    } else {
+      const step=CWp*0.55;
+      top.cards.forEach((c,k)=>pos.set(c.id,{x:dcx-CWp/2+(k-(m-1)/2)*step, y:midY-(myTurnNow && m>1 ? CHp*0.06 : 0), z:400+k, card:c, by:top.by}));
+    }
+  }
   const hand=sortedHand(mine), hn=hand.length;
   const sp=hn>1 ? Math.min(CWp*1.06, (W-20-CWp)/(hn-1)) : 0, x0=(W-(CWp+(hn-1)*sp))/2;
   hand.forEach((c,i)=>pos.set(c.id,{x:x0+i*sp, y:handY-(selected.has(c.id)?CHp*0.24:0), z:600+i, card:c, mine:true}));
@@ -548,7 +586,7 @@ function render(v){
   });
 
   const myTurn=isMyTurn(v);
-  const picks=myTurn && top ? pickOptions({type:top.type, ordered:top.cards}).map(c=>c.id) : [];
+  const picks=myTurn ? pickIds : [];
   const deckFrom={x:deckX, y:midY, z:300, down:true};
   for (const [key,p] of pos){
     const map=p.back ? backEls : faceEls;
@@ -579,7 +617,7 @@ function render(v){
   if (box.children.length!==n){ box.innerHTML=P.map((_,i)=>`<div class="seat" id="seat${i}"></div>`).join(''); }
   P.forEach((p,i)=>{
     const el=$('seat'+i);
-    const tag = i===me ? 'you' : p.kind==='cpu' ? 'cpu' : (v.solo ? '' : '<span class="dot"></span>');
+    const tag = i===me ? 'you' : p.away ? 'away · cpu' : p.kind==='cpu' ? 'cpu' : (v.solo ? '' : '<span class="dot"></span>');
     const meta = p.out ? 'out' : `${p.n} card${p.n===1?'':'s'}${i===me?` · Σ ${handVal(mine)}`:''}`;
     el.innerHTML=`<div class="nm"><span>${esc(p.name)}<span class="who">${tag}</span></span><span class="sc">${p.score}</span></div><div class="bar"><i style="width:${Math.min(100,p.score)}%"></i></div><div class="meta">${meta}</div>`;
     el.classList.toggle('turn', v.phase==='turn' && v.turn===i);
@@ -590,6 +628,7 @@ function render(v){
   $('controls').style.top=(handY-CHp*0.24-44)+'px';
   $('log').style.top=(midY+CHp+12)+'px';
   $('log').textContent=v.log||'';
+  const rb=$('btnRoom'); rb.classList.toggle('hidden', !!v.solo || !v.code); rb.textContent=`room ${v.code||''}`;
   $('btnYaniv').classList.toggle('hidden', !(myTurn && handVal(mine)<=YANIV_MAX));
   const info=$('info');
   if (P[me].out && !reveal) info.innerHTML=`<span style="opacity:.7">you’re out — watching</span>`;
@@ -656,9 +695,9 @@ function hideSheet(){ $('modal').classList.add('hidden'); }
 function nameField(){ return `<input class="inp" id="nm" maxlength="12" placeholder="your name" value="${esc(savedName())}" autocomplete="off">`; }
 function readName(){ const n=cleanName(($('nm')||{}).value); try { localStorage.setItem('yaniv-name', n); } catch {} return n; }
 function urlRoom(){ try { return (new URLSearchParams(location.search).get('room')||'').toUpperCase().replace(/[^A-Z]/g,'').slice(0,4); } catch { return ''; } }
-function showMenu(err){
+function showMenu(err, prefill){
   role='none';
-  const code=urlRoom();
+  const code=prefill || urlRoom();
   showSheet(`<h2>yaniv · 100</h2><p>Get your hand to 7 or less and call yaniv. Stay under 100.</p>
     ${err ? `<p class="err">${esc(err)}</p>` : ''}
     <div class="menu">${nameField()}
@@ -671,7 +710,8 @@ function showMenu(err){
 function showSoloSetup(){
   role='none';
   let cur=2; try { cur=+localStorage.getItem('yaniv-cpus')||2; } catch {}
-  showSheet(`<h2>play vs cpu</h2><p>How many CPU opponents?</p>
+  showSheet(`<h2>play vs cpu</h2>${handPicker()}
+    <div class="divider">cpu opponents — tap to start</div>
     <div class="btnrow">${[1,2,3].map(k=>`<button class="neo ${k===cur?'':'ghost'}" data-act="solo-${k}" style="font-size:18px">${k}</button>`).join('')}</div>
     <div class="btnrow"><button class="neo ghost" data-act="menu">back</button></div>`);
 }
@@ -691,20 +731,34 @@ function showHostLobby(){
     <p>Friends open this page and enter the code, or use the invite link. 2–4 players.</p>
     <div class="btnrow"><button class="neo ghost" data-act="share">share invite link</button></div>
     ${seatList(seats, true)}
+    ${handPicker()}
     <div class="btnrow">
       ${seats.length<MAX_SEATS ? `<button class="neo ghost" data-act="addcpu">+ cpu</button>` : ''}
       <button class="neo" data-act="start" ${seats.length<2?'disabled':''}>start</button>
     </div>
     <div class="btnrow"><button class="neo ghost" data-act="leave">close room</button></div>`);
 }
+function showRoomInfo(){
+  const v=lastV; if (!v || v.solo) return;
+  const code=v.code || roomCode;
+  const away=v.players.filter(p=>p.away).map(p=>esc(p.name));
+  $('rulesSheet').innerHTML = `<h2>room</h2><div class="code">${esc(code)}</div>
+    <p>If someone drops out, a CPU keeps their seat warm. They can open the game, enter this code with the <b>same name</b>, and carry on with their score.</p>
+    ${away.length ? `<p>Waiting to rejoin: ${away.join(', ')}</p>` : ''}
+    <div class="btnrow"><button class="neo ghost" id="btnShareRoom">share invite link</button><button class="neo" id="btnCloseRoom">close</button></div>`;
+  $('rulesModal').classList.remove('hidden');
+  $('btnShareRoom').onclick = () => share(code);
+  $('btnCloseRoom').onclick = () => $('rulesModal').classList.add('hidden');
+}
 function showClientLobby(m){
   showSheet(`<h2>room</h2><div class="code">${esc(m.code)}</div>
-    <p>You’re in. Waiting for the host to start…</p>${seatList(m.seats||[], false)}
+    <p>You’re in. ${m.hand===7?7:5} cards each. Waiting for the host to start…</p>${seatList(m.seats||[], false)}
     <div class="btnrow"><button class="neo ghost" data-act="leave">leave</button></div>`);
 }
-async function share(){
-  const url=inviteLink();
-  try { if (navigator.share){ await navigator.share({title:'yaniv · 100', text:`Join my yaniv room: ${roomCode}`, url}); return; } } catch { return; }
+async function share(code){
+  code = code || roomCode;
+  const url=location.origin+location.pathname+'?room='+code;
+  try { if (navigator.share){ await navigator.share({title:'yaniv · 100', text:`Join my yaniv room: ${code}`, url}); return; } } catch { return; }
   try { await navigator.clipboard.writeText(url); flashBanner('link copied'); } catch { prompt('Copy this link:', url); }
 }
 $('sheet').addEventListener('click', e=>{
@@ -716,6 +770,7 @@ $('sheet').addEventListener('click', e=>{
   else if (a==='create') createRoom(readName());
   else if (a==='join') joinRoom(readName(), ($('code')||{}).value);
   else if (a==='share') share();
+  else if (a.startsWith('hand-')) setHandSize(+a.slice(5));
   else if (a==='addcpu') addCpu();
   else if (a.startsWith('rm-')) removeSeat(+a.slice(3));
   else if (a==='start'){ if (seats.length>=2) startMatch(); }
@@ -727,21 +782,26 @@ $('sheet').addEventListener('keydown', e=>{ if (e.key==='Enter' && e.target.id==
 function showRules(){
   $('rulesSheet').innerHTML = `<h2>rules</h2><ul>
   <li>Keep your score <b>under 100</b>. Lowest hand wins each round.</li>
-  <li>Card values: A = 1, 2–10 are worth their number, <b>J, Q and K are worth 10</b>, Joker = 0.</li>
-  <li>Your turn: discard a <b>single</b>, a <b>set</b> (2+ of the same rank) or a <b>run</b> (3+ in a row, any suits — e.g. 3-4-5 or J-Q-K; jokers fill gaps). Then take a card from the <b>deck</b> or from the <b>previous player’s discard</b> (any card of a set, an end card of a run).</li>
+  <li>Card values: A = 1, 2–10 are worth their number, <b>J, Q and K are worth 10</b>. 52 cards, no jokers.</li>
+  <li>Everyone gets <b>5 or 7 cards</b> — chosen before the game.</li>
+  <li>Your turn: discard a <b>single</b>, a <b>set</b> (2+ of the same rank) or a <b>run</b> (3+ in a row, any suits — e.g. 3-4-5 or J-Q-K). Then take a card from the <b>deck</b> or from the <b>previous player’s discard</b> (any card of a set, an end card of a run).</li>
   <li>Tap cards to select, then tap the deck or a glowing card.</li>
   <li><b>YANIV</b>: at the start of your turn, if your hand totals 7 or less, call it. Everyone else adds their hand total; you add 0.</li>
   <li><b>DRAW</b>: anyone with the same total as the caller scores 0.</li>
   <li><b>ASSAF</b>: if anyone has a lower total, the caller takes <b>+30</b>, the lowest hand scores 0, and everyone else adds their hand as normal.</li>
   <li>Hit <b>exactly 100</b> → reset to 50. Go <b>over 100</b> → you’re out.</li>
-  <li><b>Online</b>: one player creates a room and shares the 4-letter code or link. The host’s browser runs the game, so the host needs to keep the page open. If someone drops out, a CPU takes their seat.</li></ul>
+  <li><b>Online</b>: one player creates a room and shares the 4-letter code or link. The host’s browser runs the game, so the host needs to keep the page open. If someone drops out, a CPU plays their seat until they rejoin with the room code and the same name — their score is kept. Tap “room” to see the code.</li></ul>
   <div class="act"><button class="neo" id="btnCloseRules">got it</button></div>`;
   $('rulesModal').classList.remove('hidden');
   $('btnCloseRules').onclick = () => $('rulesModal').classList.add('hidden');
 }
 $('btnYaniv').onclick = () => { if (isMyTurn(lastV) && !pending && handVal(lastV.players[lastV.me].hand||[])<=YANIV_MAX){ pending=true; act({a:'yaniv'}); } };
-$('btnSort').onclick = () => { sortMode = sortMode==='suit' ? 'rank' : 'suit'; $('btnSort').textContent = sortMode==='suit' ? 'sort ♠' : 'sort #'; if (lastV) render(lastV); };
+const SORT_LABEL={asc:'A → K', desc:'K → A', suit:'by suit'};
+function sortLabel(){ $('btnSort').textContent = SORT_LABEL[sortMode] || SORT_LABEL.asc; }
+$('btnSort').onclick = () => { sortMode = {asc:'desc', desc:'suit', suit:'asc'}[sortMode] || 'asc'; try { localStorage.setItem('yaniv-sort', sortMode); } catch {} sortLabel(); if (lastV) render(lastV); };
+sortLabel();
 $('btnRules').onclick = showRules;
+$('btnRoom').onclick = showRoomInfo;
 $('btnMenu').onclick = () => {
   if (role==='host' || role==='client'){ if (!confirm(role==='host' ? 'Close the room for everyone?' : 'Leave this room?')) return; }
   leave(true); showMenu();
